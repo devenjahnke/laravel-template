@@ -1,0 +1,56 @@
+name: Build Multi-Architecture Image
+description: "Build and push a multi-architecture container image."
+
+inputs:
+  architecture:
+    description: 'Architecture for which the image is built'
+    required: true
+  build_arguments:
+    description: 'Dockerfile build arguments'
+    required: false
+  cache_bucket_name:
+    description: 'Name of the cache S3 bucket'
+    required: true
+  cache_bucket_region:
+    description: 'Region of the cache S3 bucket'
+    required: true
+  dockerfile:
+    description: 'Path to the Dockerfile'
+    required: true
+  ecr_repository_account_id:
+    description: 'AWS account ID of the ECR repository'
+    required: true
+  ecr_repository_name:
+    description: 'Name of the ECR repository'
+    required: true
+  ecr_repository_region:
+    description: 'Region of the ECR repository'
+    required: true
+
+  tag:
+    description: 'Tag to assign the image'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Login to AWS ECR
+      uses: aws-actions/amazon-ecr-login@v2
+      with:
+        registries: ${{ inputs.ecr_repository_account_id }}
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build and push image
+      uses: docker/build-push-action@v6
+      with:
+        build-args: ${{ inputs.build_arguments }}
+        cache-from: "type=s3,region=${{ inputs.cache_bucket_region }},bucket=${{ inputs.cache_bucket_name }},name=${{ inputs.ecr_repository_name }}"
+        cache-to: "type=s3,mode=max,region=${{ inputs.cache_bucket_region }},bucket=${{ inputs.cache_bucket_name }},name=${{ inputs.ecr_repository_name }}"
+        context: .
+        file: ${{ inputs.dockerfile }}
+        provenance: false
+        push: true
+        tags: "${{ inputs.ecr_repository_account_id }}.dkr.ecr.${{ inputs.ecr_repository_region }}.amazonaws.com/${{ inputs.ecr_repository_name }}:${{ inputs.tag }}-${{ inputs.architecture }}"
+        target: remote

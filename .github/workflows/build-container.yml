@@ -1,0 +1,158 @@
+name: Build Container Image
+
+on:
+  workflow_dispatch:
+  release:
+    types:
+      - created
+      - edited
+
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build-images:
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: codebuild-test-${{ matrix.architecture }}-${{ github.run_id }}-${{ github.run_attempt }}
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [ arm64, x86 ]
+        environment:
+          - name: Development
+            aws_account_id: 412210170733
+            aws_ecr_repository_name: <NAMESPACE>/app
+            aws_iam_role_arn: arn:aws:iam::412210170733:role/<ROLE>
+            aws_region: us-east-1
+            aws_s3_cache_bucket: <BUCKET>
+          - name: Production
+            aws_account_id: 332786988620
+            aws_ecr_repository_name: <NAMESPACE>/app
+            aws_iam_role_arn: arn:aws:iam::332786988620:role/<ROLE>
+            aws_region: us-east-1
+            aws_s3_cache_bucket: <BUCKET>
+          - name: Staging
+            aws_account_id: 733139786151
+            aws_ecr_repository_name: <NAMESPACE>/app
+            aws_iam_role_arn: arn:aws:iam::733139786151:role/<ROLE>
+            aws_region: us-east-1
+            aws_s3_cache_bucket: <BUCKET>
+        prerelease:
+          - ${{ contains('pre', github.ref_name) }}
+        exclude:
+          - {
+            environment: {
+              name: Production
+            },
+            prerelease: true
+          }
+
+    steps:
+      - name: Verify ref is a tag
+        run: exit 1
+        if: ${{ github.ref_type != 'tag' }}
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ matrix.environment.aws_region }}
+          role-to-assume: ${{ matrix.environment.aws_iam_role_arn }}
+
+      - name: Check if image exists
+        id: image_exists
+        run: |
+          IMAGE_DESC=$(aws ecr describe-images --repository-name ${{ matrix.environment.aws_ecr_repository_name }} --image-ids imageTag=${{ github.ref_name }}-${{ matrix.architecture }} --query 'imageDetails[0]' --output json || echo "not found")
+
+          if [ "$IMAGE_DESC" != "null" ] && [ "$IMAGE_DESC" != "not found" ]; then
+            echo "Image exists."
+            echo "image_exists=true" >> "$GITHUB_ENV"
+          else
+            echo "Image does not exist."
+            echo "image_exists=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build and push image
+        uses: ./.github/actions/build-multi-arch-image
+        if: ${{ env.image_exists == 'false' }}
+        with:
+          architecture: ${{ matrix.architecture }}
+          build_arguments: |
+            COMPOSER_IMAGE_REPOSITORY=${{ matrix.environment.aws_account_id }}.dkr.ecr.${{ matrix.environment.aws_region }}.amazonaws.com/docker-hub/library/composer
+            FRANKENPHP_IMAGE_REPOSITORY=${{ matrix.environment.aws_account_id }}.dkr.ecr.${{ matrix.environment.aws_region }}.amazonaws.com/docker-hub/dunglas/frankenphp
+          cache_bucket_name: ${{ matrix.environment.aws_s3_cache_bucket }}
+          cache_bucket_region: ${{ matrix.environment.aws_region }}
+          dockerfile: 'docker/frankenphp/Dockerfile'
+          ecr_repository_account_id: ${{ matrix.environment.aws_account_id }}
+          ecr_repository_name: ${{ matrix.environment.aws_ecr_repository_name }}
+          ecr_repository_region: ${{ matrix.environment.aws_region }}
+          tag: ${{ github.ref_name }}
+
+  build-manifest:
+    needs: build-images
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: codebuild-test-x86-${{ github.run_id }}-${{ github.run_attempt }}
+    strategy:
+      fail-fast: false
+      matrix:
+        environment:
+          - name: Development
+            aws_account_id: 412210170733
+            aws_ecr_repository_name: <NAMESPACE>/app
+            aws_iam_role_arn: arn:aws:iam::412210170733:role/<ROLE>
+            aws_region: us-east-1
+            aws_s3_cache_bucket: <BUCKET>
+          - name: Production
+            aws_account_id: 332786988620
+            aws_ecr_repository_name: <NAMESPACE>/app
+            aws_iam_role_arn: arn:aws:iam::332786988620:role/<ROLE>
+            aws_region: us-east-1
+            aws_s3_cache_bucket: <BUCKET>
+          - name: Staging
+            aws_account_id: 733139786151
+            aws_ecr_repository_name: <NAMESPACE>/app
+            aws_iam_role_arn: arn:aws:iam::733139786151:role/<ROLE>
+            aws_region: us-east-1
+            aws_s3_cache_bucket: <BUCKET>
+        prerelease:
+          - ${{ contains('pre', github.ref_name) }}
+        exclude:
+          - {
+            environment: {
+              name: Production
+            },
+            prerelease: true
+          }
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ matrix.environment.aws_region }}
+          role-to-assume: ${{ matrix.environment.aws_iam_role_arn }}
+
+      - name: Build and push manifest
+        uses: ./.github/actions/build-multi-arch-manifest
+        with:
+          architecture: ${{ matrix.architecture }}
+          cache_bucket_name: ${{ matrix.environment.aws_s3_cache_bucket }}
+          cache_bucket_region: ${{ matrix.environment.aws_region }}
+          dockerfile: 'docker/frankenphp/Dockerfile'
+          ecr_repository_account_id: ${{ matrix.environment.aws_account_id }}
+          ecr_repository_name: ${{ matrix.environment.aws_ecr_repository_name }}
+          ecr_repository_region: ${{ matrix.environment.aws_region }}
+          tag: ${{ github.ref_name }}

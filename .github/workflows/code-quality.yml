@@ -1,0 +1,124 @@
+name: Code Quality
+
+on:
+  push:
+
+jobs:
+  code-style:
+    concurrency:
+      cancel-in-progress: true
+      group: code-style-${{ github.ref }}
+    runs-on: ubuntu-latest-4-cores
+
+    steps:
+      - name: Checkout ref
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: ./.github/actions/setup-php
+        with:
+          extensions: opcache, pcntl, sockets, zip
+
+      - name: Check code style
+        shell: sh
+        run: ./vendor/bin/pint --repair
+
+  static-analysis:
+    concurrency:
+      cancel-in-progress: true
+      group: static-analysis-${{ github.ref }}
+    runs-on: ubuntu-latest-4-cores
+
+    steps:
+      - name: Checkout ref
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: ./.github/actions/setup-php
+        with:
+          extensions: opcache, pcntl, sockets, zip
+
+      - name: Run static analysis on application
+        shell: sh
+        run: ./vendor/bin/phpstan analyse --memory-limit=4G --error-format=github -c phpstan.app.neon
+
+      - name: Run static analysis on test suite
+        shell: sh
+        run: ./vendor/bin/phpstan analyse --memory-limit=4G --error-format=github -c phpstan.tests.neon
+
+  dependency-analysis:
+    concurrency:
+      cancel-in-progress: true
+      group: dependency-analysis-${{ github.ref }}
+    runs-on: ubuntu-latest-4-cores
+
+    steps:
+      - name: Checkout ref
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: ./.github/actions/setup-php
+        with:
+          extensions: opcache, pcntl, sockets, zip
+
+      - name: Check code style
+        shell: sh
+        run: ./vendor/bin/composer-dependency-analyser
+
+  tests:
+    concurrency:
+      cancel-in-progress: true
+      group: tests-${{ github.ref }}
+    runs-on: ubuntu-latest-16-cores
+
+    services:
+      postgres:
+        env:
+          POSTGRES_DB: testing
+          POSTGRES_PASSWORD: secret
+          POSTGRES_USER: postgres
+        image: postgres:16
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 1s
+          --health-retries 10
+          --health-timeout 5s
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout ref
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: ./.github/actions/setup-php
+        with:
+          extensions: opcache, pcntl, sockets, zip
+
+      - name: Run tests
+        env:
+          DB_HOST: localhost
+        shell: sh
+        run: ./vendor/bin/paratest --coverage-cobertura coverage.xml
+
+      - name: Code Coverage Report
+        uses: irongut/CodeCoverageSummary@v1.3.0
+        with:
+          filename: coverage.xml
+          badge: true
+          fail_below_min: true
+          format: markdown
+          hide_branch_rate: false
+          hide_complexity: false
+          indicators: true
+          output: both
+          thresholds: '80 90'
+
+      - name: Add Coverage PR Comment
+        uses: marocchino/sticky-pull-request-comment@v2
+        if: github.event_name == 'pull_request'
+        with:
+          recreate: true
+          path: code-coverage-results.md
+
+

@@ -1,0 +1,51 @@
+networks:
+  app:
+    driver: bridge
+
+services:
+  frankenphp:
+    build:
+      context: .
+      dockerfile: ./docker/frankenphp/Dockerfile
+      target: local
+    environment:
+      COMPOSER_CACHE_DIR: "/tmp/.cache"
+      COMPOSER_HOME:
+      SERVER_NAME: "${APP_URL:-localhost}"
+    networks:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+      - "2019:2019"
+    tty: true
+    volumes:
+      - .:/app
+      - caddy_data:/data
+      - caddy_config:/config
+      - composer:/tmp/.cache
+  postgres:
+    environment:
+      POSTGRES_DBS: "${DB_DATABASE:-laravel},testing"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-secret}"
+      POSTGRES_USER: "${DB_USERNAME:-postgres}"
+    healthcheck:
+      interval: 1s
+      retries: 10
+      test: [ "CMD", "pg_isready", "-q", "-d", "${DB_DATABASE:-laravel}", "-U", "${DB_USERNAME:-postgres}" ]
+      timeout: 5s
+    image: postgres:16
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    networks:
+      - app
+    volumes:
+      - pgsql:/var/lib/postgresql/data
+      - ./docker/postgres/init-multiple-databases.sh:/docker-entrypoint-initdb.d/init-multiple-databases.sh
+
+volumes:
+  caddy_data:
+  caddy_config:
+  composer:
+  pgsql:
